@@ -652,7 +652,7 @@ def resultados(id_registro):
         porc_p = consumo_p / meta_p * 100
         porc_g = consumo_g / meta_g * 100
 
-        adherencia_global = (porc_kcal + porc_c + porc_p + porc_g) / 4
+        adherencia_global = porc_kcal
 
         def diagnostico(porcentaje):
             if porcentaje < 75:
