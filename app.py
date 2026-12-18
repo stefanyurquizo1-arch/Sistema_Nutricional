@@ -17,7 +17,9 @@ def conectar():
        user=os.getenv("DB_USER", "root"),
        password=os.getenv("DB_PASSWORD", ""),
        database=os.getenv("DB_NAME", "sistema_nutricional"),
-       port=int(os.getenv("DB_PORT", "3306"))
+       port=int(os.getenv("DB_PORT", "3306")),
+       ssl_ca=os.path.join(os.path.dirname(__file__), "isrgroottx1.pem"),
+       ssl_verify_cert=True,
     )
 
 
