@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 import mysql.connector
 from mysql.connector import Error
 from datetime import date
+
 load_dotenv()
 
 app = Flask(__name__)
@@ -13,14 +14,38 @@ app.secret_key = "sistema_nutricional_2026"
 # CONEXION CON MYSQL
 def conectar():
     return mysql.connector.connect(
-       host=os.getenv("DB_HOST", "localhost"),
-       user=os.getenv("DB_USER", "root"),
-       password=os.getenv("DB_PASSWORD", ""),
-       database=os.getenv("DB_NAME", "sistema_nutricional"),
-       port=int(os.getenv("DB_PORT", "3306")),
-       ssl_ca=os.path.join(os.path.dirname(__file__), "isrgrootx1.pem"),
-       ssl_verify_cert=True,
+        host=os.getenv("DB_HOST", "localhost"),
+        user=os.getenv("DB_USER", "root"),
+        password=os.getenv("DB_PASSWORD", ""),
+        database=os.getenv("DB_NAME", "sistema_nutricional"),
+        port=int(os.getenv("DB_PORT", "3306")),
+        ssl_ca=os.path.join(os.path.dirname(__file__), "isrgrootx1.pem"),
+        ssl_verify_cert=True,
     )
+
+
+# CALCULAR IMC
+def calcular_imc(peso, estatura, edad):
+    peso = float(peso)
+    estatura = float(estatura)
+
+    if peso <= 0 or estatura <= 0:
+        return 0, "Datos no válidos"
+
+    imc = peso / (estatura ** 2)
+
+    if int(edad) < 18:
+        clasificacion = "Requiere evaluación según edad y sexo"
+    elif imc < 18.5:
+        clasificacion = "Bajo peso"
+    elif imc < 25:
+        clasificacion = "Peso normal"
+    elif imc < 30:
+        clasificacion = "Sobrepeso"
+    else:
+        clasificacion = "Obesidad"
+
+    return round(imc, 2), clasificacion
 
 
 # INTERFAZ GENERAL
@@ -117,7 +142,11 @@ PLANTILLA = """
             margin: 5px;
             min-width: 150px;
         }
-        .dato strong { display: block; font-size: 20px; margin-top: 7px; }
+        .dato strong {
+            display: block;
+            font-size: 20px;
+            margin-top: 7px;
+        }
         .estado { font-weight: bold; }
         @media(max-width:650px) {
             main { width: 94%; }
@@ -238,6 +267,9 @@ def nuevo_paciente():
             peso = float(request.form["peso"])
             estatura = float(request.form["estatura"])
 
+            if edad < 1 or peso <= 0 or estatura <= 0:
+                raise ValueError("Los datos deben ser mayores que cero.")
+
             conexion = conectar()
             cursor = conexion.cursor()
 
@@ -312,6 +344,12 @@ def detalle_paciente(id_paciente):
         if not paciente:
             return "Paciente no encontrado."
 
+        imc, clasificacion_imc = calcular_imc(
+            paciente["peso_kg"],
+            paciente["estatura_m"],
+            paciente["edad"]
+        )
+
         cursor.execute("""
             SELECT *
             FROM registros_diarios
@@ -328,6 +366,8 @@ def detalle_paciente(id_paciente):
             <p><strong>Edad:</strong> {{ paciente.edad }} años</p>
             <p><strong>Peso:</strong> {{ paciente.peso_kg }} kg</p>
             <p><strong>Estatura:</strong> {{ paciente.estatura_m }} m</p>
+            <p><strong>IMC:</strong> {{ imc }} kg/m²</p>
+            <p><strong>Clasificación del IMC:</strong> {{ clasificacion_imc }}</p>
             <p><strong>Estado:</strong> {{ paciente.estado }}</p>
 
             <a class="boton" href="/registros/nuevo/{{ paciente.id_paciente }}">
@@ -366,7 +406,14 @@ def detalle_paciente(id_paciente):
             {% endif %}
         </div>
         """
-        return mostrar(contenido, paciente=paciente, registros=registros)
+
+        return mostrar(
+            contenido,
+            paciente=paciente,
+            registros=registros,
+            imc=imc,
+            clasificacion_imc=clasificacion_imc
+        )
 
     except Error as e:
         return mostrar("<div class='tarjeta'><h2>Error</h2><p>{{ error }}</p></div>",
@@ -389,6 +436,13 @@ def editar_paciente(id_paciente):
         cursor = conexion.cursor(dictionary=True)
 
         if request.method == "POST":
+            edad = int(request.form["edad"])
+            peso = float(request.form["peso"])
+            estatura = float(request.form["estatura"])
+
+            if edad < 1 or peso <= 0 or estatura <= 0:
+                raise ValueError("Los datos deben ser mayores que cero.")
+
             cursor.execute("""
                 UPDATE pacientes
                 SET cedula=%s, nombre_completo=%s, edad=%s,
@@ -397,9 +451,9 @@ def editar_paciente(id_paciente):
             """, (
                 request.form["cedula"],
                 request.form["nombre"],
-                int(request.form["edad"]),
-                float(request.form["peso"]),
-                float(request.form["estatura"]),
+                edad,
+                peso,
+                estatura,
                 id_paciente
             ))
             conexion.commit()
@@ -425,15 +479,15 @@ def editar_paciente(id_paciente):
                 <input name="nombre" value="{{ paciente.nombre_completo }}" required>
 
                 <label>Edad</label>
-                <input type="number" name="edad" value="{{ paciente.edad }}" required>
+                <input type="number" name="edad" value="{{ paciente.edad }}" min="1" required>
 
                 <label>Peso en kilogramos</label>
                 <input type="number" step="0.01" name="peso"
-                       value="{{ paciente.peso_kg }}" required>
+                       value="{{ paciente.peso_kg }}" min="0.1" required>
 
                 <label>Estatura en metros</label>
                 <input type="number" step="0.01" name="estatura"
-                       value="{{ paciente.estatura_m }}" required>
+                       value="{{ paciente.estatura_m }}" min="0.1" required>
 
                 <button class="boton" type="submit">Guardar cambios</button>
             </form>
@@ -525,6 +579,12 @@ def nuevo_registro(id_paciente):
             consumo_carbohidratos = float(request.form["consumo_carbohidratos"])
             consumo_proteinas = float(request.form["consumo_proteinas"])
             consumo_grasas = float(request.form["consumo_grasas"])
+
+            if min(meta_calorias, meta_carbohidratos, meta_proteinas, meta_grasas) <= 0:
+                raise ValueError("Las metas nutricionales deben ser mayores que cero.")
+
+            if min(consumo_carbohidratos, consumo_proteinas, consumo_grasas) < 0:
+                raise ValueError("Los consumos no pueden ser negativos.")
 
             cursor.execute("""
                 INSERT INTO registros_diarios (
@@ -620,7 +680,8 @@ def resultados(id_registro):
         cursor = conexion.cursor(dictionary=True)
 
         cursor.execute("""
-            SELECT r.*, p.nombre_completo, p.cedula
+            SELECT r.*, p.nombre_completo, p.cedula,
+                   p.peso_kg, p.estatura_m, p.edad
             FROM registros_diarios r
             INNER JOIN pacientes p
             ON r.id_paciente = p.id_paciente
@@ -631,6 +692,12 @@ def resultados(id_registro):
 
         if not r:
             return "Registro no encontrado."
+
+        imc, clasificacion_imc = calcular_imc(
+            r["peso_kg"],
+            r["estatura_m"],
+            r["edad"]
+        )
 
         kcal_consumidas = (
             float(r["consumo_carbohidratos"]) * 4
@@ -670,6 +737,12 @@ def resultados(id_registro):
             <p><strong>Paciente:</strong> {{ r.nombre_completo }}</p>
             <p><strong>Cédula:</strong> {{ r.cedula }}</p>
             <p><strong>Fecha:</strong> {{ r.fecha }}</p>
+
+            <div class="dato">
+                Índice de masa corporal (IMC)
+                <strong>{{ imc }} kg/m²</strong>
+                {{ clasificacion_imc }}
+            </div>
 
             <div class="dato">
                 Calorías consumidas
@@ -740,6 +813,8 @@ def resultados(id_registro):
         return mostrar(
             contenido,
             r=r,
+            imc=imc,
+            clasificacion_imc=clasificacion_imc,
             kcal=kcal_consumidas,
             meta_kcal=meta_kcal,
             porc_kcal=porc_kcal,
